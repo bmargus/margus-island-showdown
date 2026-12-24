@@ -20,7 +20,7 @@ Open http://localhost:3000 in a WebGL-capable desktop browser. For multiplayer o
 - Move mouse: aim and look.
 - Hold left mouse button: fire.
 - Hold right mouse button to walk; optional right-click toggle.
-- Scroll wheel: choose weapon.
+- Tab key: cycle through weapons (while playing).
 - Middle mouse button or Escape: release mouse and adjust settings.
 - If pointer lock does not work, select Edge steer. In that mode move mouse toward screen edges to turn; center it to stop.
 - Walk into glowing energy stations to refill ammo or health.
