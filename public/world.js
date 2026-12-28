@@ -80,3 +80,5 @@ export function visible(a,b){
  const o={x:a.x,y:1.4,z:a.z};const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
  return len<.01||!wallRay(o,{x:dx/len,y:0,z:dz/len},len);
 }
+const EXTRA_COLORS=[0xe9b74e,0xc7a5ff,0xfa97cb,0x86e3e7,0xffa367,0x9bc8ff,0xb5e17e,0xeab9a4];
+export function playerColor(name){if(Object.hasOwn(COLORS,name))return COLORS[name];const match=/^Computer (\d+)$/.exec(name);if(match)return EXTRA_COLORS[(Number(match[1])-1)%EXTRA_COLORS.length];let hash=0;for(const c of String(name))hash=(hash*31+c.codePointAt(0))>>>0;return EXTRA_COLORS[hash%EXTRA_COLORS.length];}

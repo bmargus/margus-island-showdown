@@ -8,3 +8,12 @@ test('ammo and health replenish on respective stations',()=>{const {a,p,q}=game(
 test('practice has stationary targets and no AI',()=>{const a=new Arena(true),p=a.add('b','Brad');assert.equal(a.players.size,1);assert.equal(a.targets.length,3);assert.equal(a.phase,'playing');assert(a.targets.every(t=>t.hp===100));});
 test('first to goal ends match and resets scores',()=>{const {a,p,q}=game();p.score=9;q.hp=1;q.shield=0;a.damage({owner:p.id},q,25);assert.equal(a.phase,'ended');assert.equal(a.winner,p.id);a.reset();assert.equal(p.score,0);assert.equal(a.phase,'lobby');});
 test('all spawn points clear of collision',()=>{const a=new Arena(true);for(let i=0;i<30;i++){let p=a.add(String(i),'Brad');assert(!blocked(p.x,p.z));}});
+test('solo human with computers starts, bots are simulated without network input, and last human leaving clears them',()=>{
+ const a=new Arena(),p=a.add('host','Quinn');a.setBots(2);assert.equal(a.botCount,2);assert.equal(a.host,p.id);assert.equal(a.start(),false);p.ready=true;assert(a.start());
+ const bots=[...a.players.values()].filter(q=>q.bot),before=bots.map(q=>({x:q.x,z:q.z}));for(let i=0;i<1600;i++){a.tick(.025);assert(bots.every(q=>!blocked(q.x,q.z)));}assert(bots.some((q,i)=>Math.hypot(q.x-before[i].x,q.z-before[i].z)>1));assert(a.snapshot().players.filter(q=>q.bot).length===2);
+ a.remove(p.id);assert.equal(a.players.size,0);assert.equal(a.phase,'lobby');assert.equal(a.botCount,0);
+});
+test('analog movement is bounded and supports backwards and sideways',()=>{
+ const {a,p}=game();Object.assign(p,{x:0,z:10,yaw:0});a.input(p,{moveForward:-99,moveStrafe:99});assert(Math.abs(Math.hypot(p.moveForward,p.moveStrafe)-1)<.00001);let old={x:p.x,z:p.z};a.tick(.1);assert(p.x>old.x&&p.z>old.z);
+ a.input(p,{move:true});assert.equal(p.moveForward,1);assert.equal(p.moveStrafe,0);
+});

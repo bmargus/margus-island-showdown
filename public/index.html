@@ -4,11 +4,42 @@
 <div id="scene"></div><div id="shade"></div>
 <header id="header"><div class="mark"><span class="mark-icon">✦</span><div>MARGUS<span>ISLAND SHOWDOWN</span></div></div><div class="header-right"><span id="connection" class="small">Connecting…</span><button id="sound" class="ghost">Sound: on</button></div></header>
 <main id="menu" class="menu">
- <div class="intro"><div class="eyebrow"><i></i> PRIVATE ISLAND · FAMILY LASER TAG</div><h1>Island<br><em>Showdown.</em></h1><p>Three players. Five blasters. One island champion.</p></div>
+ <div class="intro"><div class="eyebrow"><i></i> PRIVATE ISLAND · FAMILY LASER TAG</div><h1>Island<br><em>Showdown.</em></h1><p>Family, guests, and computer opponents. One island champion.</p></div>
+ <section class="panel compact" id="controlsPanel">
+ <div class="sectionhead"><h2>My controls</h2><button id="settingsToggle" class="ghost">Customize</button></div>
+ <div id="setupArea"><label id="devicePicker">Input device<select id="device"><option value="mouse">Mouse / trackpad (mouse-only)</option><option value="keyboard">Keyboard + mouse</option><option value="adaptive">Adaptive controller (one joystick)</option><option value="gamepad">Gamepad (two joysticks)</option></select></label>
+ <div id="controlQuick" class="control-quick"></div>
+ <div id="padStatus" class="pad-status hidden" role="status"><i></i><span id="padText">Press a controller button to connect</span></div>
+ <div id="personalSettings" class="hidden">
+ <label>Look sensitivity <span id="sensNumber"></span><input type="range" min="10" max="100" step="5" id="sensitivity"></label>
+ <label>Aim assistance<select id="assist"><option value="0">Off</option><option value=".08">Light</option><option value=".18">Moderate</option><option value=".32">Strong</option></select></label>
+ <label class="mouse-pref">View control<select id="look"><option value="lock">Mouse look (pointer lock)</option><option value="edge">Edge steer (no pointer lock)</option></select></label>
+ <label class="mouse-pref">Walk control<select id="walk"><option value="hold">Hold right button</option><option value="toggle">Right click to start / stop</option></select></label>
+ <label class="check"><input type="checkbox" id="autofire"> Automatically fire when an opponent is in sight</label>
+ <label class="check mouse-pref"><input type="checkbox" id="smooth"> Smooth small mouse movements</label>
+ <label>Graphics<select id="graphics"><option value="high">High</option><option value="low">Performance</option></select></label>
+ <div id="controllerSettings" class="controller-settings hidden">
+ <label>Controller<select id="padSelect"><option value="-1">First connected controller</option></select></label>
+ <label>Joystick dead zone <output id="deadOut"></output><input type="range" id="deadzone" min="0" max="50" step="1"></label>
+ <label>Tremor smoothing <output id="smoothingOut"></output><input type="range" id="padSmoothing" min="0" max="500" step="25"></label>
+ <label class="check"><input type="checkbox" id="invertY"> Invert vertical look</label>
+ <label id="adaptiveWalkRow">One-stick walking<select id="adaptiveWalk"><option value="hold">Hold walk switch</option><option value="toggle">Press switch to walk / stop</option><option value="auto">Automatic walking (when in play)</option></select></label>
+ <details id="mapping"><summary>Controller mapping &amp; resting center</summary><div class="settings-grid">
+ <label>Look horizontal axis<select id="lookX"></select></label><label>Look vertical axis<select id="lookY"></select></label>
+ <label class="dual-pref">Walk horizontal axis<select id="moveX"></select></label><label class="dual-pref">Walk vertical axis<select id="moveY"></select></label>
+ <label>Fire button<select id="fireBtn"></select></label><label id="walkBtnRow">Walk button<select id="walkBtn"></select></label>
+ <label>Change blaster button<select id="weaponBtn"></select></label><label>Menu / resume button<select id="menuBtn"></select></label></div>
+ <button id="centerPad" class="secondary full" type="button">Set resting joystick center</button>
+ <div class="stick-meter"><div><i id="rawStick"></i><b id="filteredStick"></b></div><span>Blue: raw · Green: filtered</span></div>
+ <p id="padButtonStatus" class="muted">Press a switch to see its button number.</p>
+ </details>
+ </div>
+ </div></div></section>
  <section class="panel" id="choose">
  <h2>Choose your player</h2><div id="names" class="names"></div>
+ <form id="guestForm"><input id="guest" type="text" maxlength="24" placeholder="Guest name" aria-label="Guest name" required><button class="secondary" type="submit">Join as guest</button></form>
  <button id="practice" class="secondary full">Explore & practice solo</button>
- <p class="muted">No computer opponents. No room codes.</p><div id="joinError" role="alert"></div>
+ <p class="muted">One shared family lobby. Invite a guest or add computers after joining. No room codes.</p><div id="joinError" role="alert"></div>
  </section>
  <section class="panel hidden" id="lobby">
  <div class="sectionhead"><h2>Match lobby</h2><button class="ghost" id="leave">Leave</button></div>
@@ -18,23 +49,14 @@
  <label>Match speed<select id="speed"><option value=".4">40% · Relaxed</option><option value=".6" selected>60% · Comfortable</option><option value=".8">80% · Brisk</option><option value="1">100% · Full speed</option></select></label>
  <label>Health<select id="health"><option>100</option><option selected>200</option><option>300</option></select></label>
  <label>Tags to win<select id="goal"><option>5</option><option selected>10</option><option>15</option></select></label>
+ <label>Computer opponents<select id="botCount"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></label>
+ <label>Computer difficulty<select id="difficulty"><option value="gentle">Gentle</option><option value="standard">Standard</option><option value="challenging">Challenging</option></select></label>
  <label>Opponent radar<select id="radar"><option value="always">Always on</option><option value="periodic">Periodic</option><option value="off">Off</option></select></label>
  </div>
  <div class="lobby-actions"><button id="ready" class="primary">Ready to play</button><button id="start" class="secondary">Start match</button></div>
- <p class="muted" id="lobbyHint">Everyone selects his own name and marks Ready.</p>
+ <p class="muted" id="lobbyHint">All human players mark Ready. The host starts when at least two players are present.</p>
  </section>
- <section class="panel compact" id="controlsPanel">
- <div class="sectionhead"><h2>Game controls</h2><button id="settingsToggle" class="ghost">Customize</button></div>
- <div class="control-quick"><span><b>MOVE MOUSE</b> Aim & look</span><span><b>LEFT CLICK</b> Shoot</span><span><b>RIGHT HOLD</b> Walk</span><span><b>TAB KEY</b> Change weapon</span></div>
- <div id="personalSettings" class="hidden">
- <label>Mouse sensitivity <span id="sensNumber"></span><input type="range" min="10" max="100" step="5" id="sensitivity"></label>
- <label>Aim assistance<select id="assist"><option value="0">Off</option><option value=".08">Light</option><option value=".18">Moderate</option><option value=".32">Strong</option></select></label>
- <label>View control<select id="look"><option value="lock">Mouse look (pointer lock)</option><option value="edge">Edge steer (no pointer lock)</option></select></label>
- <label>Walk control<select id="walk"><option value="hold">Hold right button</option><option value="toggle">Right click to start / stop</option></select></label>
- <label class="check"><input type="checkbox" id="autofire"> Automatically fire when an opponent is in sight</label>
- <label class="check"><input type="checkbox" id="smooth"> Smooth small mouse movements</label>
- <label>Graphics<select id="graphics"><option value="high">High</option><option value="low">Performance</option></select></label>
- </div></section>
+
 </main>
 <aside id="landmark" class="landmark"><div>WELCOME TO THE KEYS</div><h2>Quinn’s Marina</h2><p>Slip into the island, see the sights, and let the games begin.</p><div class="island-key">✦ &nbsp; BRAD’S BUNKER &nbsp; · &nbsp; JARRETT’S ARMORY &nbsp; · &nbsp; VICKI’S TIKI BAR</div></aside>
 <div id="hud" class="hidden">
@@ -43,7 +65,7 @@
  <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmarker">×</div><div id="notice"></div><div id="status"></div>
  <div id="healthbox" class="hud-panel"><div class="little">ENERGY <span id="hp">200</span></div><div class="bar"><div id="hpFill"></div></div><div id="shield"></div></div>
  <div id="weapons" class="hud-panel"></div>
- <div id="ammo" class="hud-panel"><div id="weaponName"></div><div id="ammoNumber"></div><small>TAB TO SWITCH</small></div>
+ <div id="ammo" class="hud-panel"><div id="weaponName"></div><div id="ammoNumber"></div><small id="weaponHint">TAB TO SWITCH</small></div>
  <button id="pauseButton" class="ghost">Menu / adjust controls</button>
  <div id="feed"></div><div id="damage"></div>
 </div>

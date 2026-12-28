@@ -1,25 +1,32 @@
 import {NAMES,COLORS,WEAPONS,SPAWNS,STATIONS,TARGETS,clamp,dist,move,wallRay,boxRay,direction,visible,EYE,LIMIT} from './public/world.js';
-export const DEFAULT={speed:.6,health:200,goal:10,radar:'always'};
+import {driveBot} from './bots.js';
+export const MAX_PLAYERS=8;
+export const DEFAULT={speed:.6,health:200,goal:10,radar:'always',difficulty:'gentle'};
 const rand=(a,b)=>a+Math.random()*(b-a);
 const ammos=()=>WEAPONS.map(w=>Number.isFinite(w.ammo)?w.ammo:-1);
 export class Arena {
  constructor(practice=false){this.practice=practice;this.players=new Map();this.phase=practice?'playing':'lobby';this.settings={...DEFAULT};this.bullets=[];this.events=[];this.elapsed=0;this.winner=null;this.targets=practice?TARGETS.map(t=>({...t,hp:100})):[];this.bseq=0;}
- add(id,name){const p={id,name,x:0,z:0,yaw:0,pitch:0,hp:this.settings.health,ammo:ammos(),weapon:1,score:0,deaths:0,shots:0,hits:0,damage:0,ready:false,shield:0,respawn:0,cooldown:0,assist:.18,move:false,fire:false,autoFire:false,charging:null};this.players.set(id,p);this.spawn(p);return p;}
+ add(id,name,bot=false){const p={id,name,bot,x:0,z:0,yaw:0,pitch:0,hp:this.settings.health,ammo:ammos(),weapon:1,score:0,deaths:0,shots:0,hits:0,damage:0,ready:bot,shield:0,respawn:0,cooldown:0,assist:.18,move:false,moveForward:0,moveStrafe:0,fire:false,autoFire:false,charging:null};this.players.set(id,p);this.spawn(p);return p;}
  spawn(p){
  const others=[...this.players.values()].filter(q=>q.id!==p.id&&q.hp>0);
  const options=SPAWNS.map(([x,z])=>({x,z})).sort((a,b)=>(Math.min(100,...others.map(q=>dist(b,q)))-Math.min(100,...others.map(q=>dist(a,q)))));
  const best=options[Math.floor(Math.random()*Math.min(2,options.length))];
- Object.assign(p,best,{yaw:Math.atan2(-best.x,best.z),pitch:0,hp:this.settings.health,ammo:ammos(),shield:3,respawn:0,cooldown:0,fire:false,move:false,charging:null});p.spawnId=(p.spawnId||0)+1;
+ Object.assign(p,best,{yaw:Math.atan2(-best.x,best.z),pitch:0,hp:this.settings.health,ammo:ammos(),shield:3,respawn:0,cooldown:0,fire:false,move:false,moveForward:0,moveStrafe:0,autoFire:false,brain:null,charging:null});p.spawnId=(p.spawnId||0)+1;
  }
- remove(id){this.players.delete(id);this.bullets=this.bullets.filter(b=>b.owner!==id);if(!this.players.size)this.reset();else if(!this.practice&&this.phase==='playing'&&this.players.size<2){this.phase='lobby';this.events.push({type:'notice',text:'A player left. Return to the lobby.'});}}
- reset(){this.phase=this.practice?'playing':'lobby';this.elapsed=0;this.winner=null;this.bullets=[];for(const p of this.players.values()){Object.assign(p,{ready:false,score:0,deaths:0,shots:0,hits:0,damage:0});this.spawn(p);}}
- configure(s){if(this.phase==='playing'&&!this.practice)return;this.settings={speed:[.4,.6,.8,1].includes(s.speed)?s.speed:this.settings.speed,health:[100,200,300].includes(s.health)?s.health:this.settings.health,goal:[5,10,15].includes(s.goal)?s.goal:this.settings.goal,radar:['always','periodic','off'].includes(s.radar)?s.radar:this.settings.radar};}
- start(){if(this.phase!=='lobby'||this.players.size<2||![...this.players.values()].every(p=>p.ready))return false;this.reset();this.phase='playing';this.events.push({type:'notice',text:'Island Showdown! First to '+this.settings.goal+' wins.'});return true;}
+ get humans(){return [...this.players.values()].filter(p=>!p.bot);}
+ get host(){return this.humans[0]?.id||null;}
+ get botCount(){return this.players.size-this.humans.length;}
+ setBots(n){if(this.practice||this.phase!=='lobby'||!Number.isInteger(n))return; n=clamp(n,0,Math.min(7,MAX_PLAYERS-this.humans.length));for(let i=7;i>n;i--)this.players.delete('bot-'+i);for(let i=1;i<=n;i++)if(!this.players.has('bot-'+i))this.add('bot-'+i,'Computer '+i,true);}
+ remove(id){this.players.delete(id);this.bullets=this.bullets.filter(b=>b.owner!==id);if(!this.humans.length){this.players.clear();this.settings={...DEFAULT};this.reset();}else if(!this.practice&&this.phase==='playing'&&this.players.size<2){this.reset();this.events.push({type:'notice',text:'A player left. Return to the lobby.'});}}
+ reset(){this.phase=this.practice?'playing':'lobby';this.elapsed=0;this.winner=null;this.bullets=[];for(const p of this.players.values()){Object.assign(p,{ready:p.bot,score:0,deaths:0,shots:0,hits:0,damage:0});this.spawn(p);}}
+ configure(s){if(this.phase==='playing'&&!this.practice)return;this.settings={speed:[.4,.6,.8,1].includes(s.speed)?s.speed:this.settings.speed,health:[100,200,300].includes(s.health)?s.health:this.settings.health,goal:[5,10,15].includes(s.goal)?s.goal:this.settings.goal,radar:['always','periodic','off'].includes(s.radar)?s.radar:this.settings.radar,difficulty:['gentle','standard','challenging'].includes(s.difficulty)?s.difficulty:this.settings.difficulty};}
+ start(){if(this.phase!=='lobby'||!this.humans.length||this.players.size<2||!this.humans.every(p=>p.ready))return false;this.reset();this.phase='playing';this.events.push({type:'notice',text:'Island Showdown! First to '+this.settings.goal+' wins.'});return true;}
  input(p,s){ if(!p||!s)return;
  if(Number.isFinite(s.yaw))p.yaw=((s.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
  if(Number.isFinite(s.pitch))p.pitch=clamp(s.pitch,-1.05,1.05);
  if(Number.isInteger(s.weapon))p.weapon=clamp(s.weapon,0,WEAPONS.length-1);
- p.move=s.move===true;p.fire=s.fire===true;p.autoFire=s.autoFire===true;
+ let f=Number.isFinite(s.moveForward)?clamp(s.moveForward,-1,1):(s.move===true?1:0),strafe=Number.isFinite(s.moveStrafe)?clamp(s.moveStrafe,-1,1):0;
+ const norm=Math.max(1,Math.hypot(f,strafe));p.moveForward=f/norm;p.moveStrafe=strafe/norm;p.move=!!(f||strafe);p.fire=s.fire===true;p.autoFire=s.autoFire===true;
  if(Number.isFinite(s.assist))p.assist=clamp(s.assist,0,.32);
  p.lastInput=Date.now();
  }
@@ -62,8 +69,8 @@ export class Arena {
  for(const p of this.players.values()){
  if(p.respawn>0){p.respawn-=real;if(p.respawn<=0)this.spawn(p);continue;}
  if(p.shield>0)p.shield=Math.max(0,p.shield-real);
- if(!p.lastInput||Date.now()-p.lastInput>900){p.move=false;p.fire=false;p.autoFire=false;}
- if(p.move){const d=direction(p.yaw);move(p,d.x*dt*7.5,d.z*dt*7.5);}
+ if(p.bot)driveBot(p,this,dt);else if(!p.lastInput||Date.now()-p.lastInput>900){p.move=false;p.moveForward=p.moveStrafe=0;p.fire=false;p.autoFire=false;}
+ if(p.move){const d=direction(p.yaw),r=direction(p.yaw+Math.PI/2);move(p,(d.x*p.moveForward+r.x*p.moveStrafe)*dt*7.5,(d.z*p.moveForward+r.z*p.moveStrafe)*dt*7.5);}
  p.cooldown=Math.max(0,p.cooldown-dt);
  const station=STATIONS.find(s=>dist(p,s)<2.5);p.charging=station?.type||null;
  if(station?.type==='health'&&p.hp<this.settings.health)p.hp=Math.min(this.settings.health,p.hp+dt*46);
@@ -89,6 +96,6 @@ export class Arena {
  }
  this.bullets=kept.slice(-180);
  }
- snapshot(){return {phase:this.phase,settings:this.settings,elapsed:this.elapsed,winner:this.winner,players:[...this.players.values()].map(({id,name,x,z,yaw,pitch,hp,ammo,weapon,score,deaths,shots,hits,damage,shield,respawn,ready,charging,spawnId})=>({id,name,x,z,yaw,pitch,hp:Math.ceil(hp),ammo,weapon,score,deaths,shots,hits,damage,shield,respawn,ready,charging,spawnId})),bullets:this.bullets.map(({id,owner,weapon,x,y,z,d})=>({id,owner,weapon,x,y,z,d})),targets:this.targets};}
+ snapshot(){return {phase:this.phase,settings:this.settings,elapsed:this.elapsed,winner:this.winner,players:[...this.players.values()].map(({id,name,bot,x,z,yaw,pitch,hp,ammo,weapon,score,deaths,shots,hits,damage,shield,respawn,ready,charging,spawnId})=>({id,name,bot,x,z,yaw,pitch,hp:Math.ceil(hp),ammo,weapon,score,deaths,shots,hits,damage,shield,respawn,ready,charging,spawnId})),bullets:this.bullets.map(({id,owner,weapon,x,y,z,d})=>({id,owner,weapon,x,y,z,d})),targets:this.targets};}
  drain(){const e=this.events;this.events=[];return e;}
 }

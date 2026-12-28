@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {axis,reading,down,PAD_DEFAULTS} from '../public/controller.js';
+test('resting center, dead zone and full-scale joystick response',()=>{assert.equal(axis(.12,.1,15),0);assert.equal(axis(-1,0,15),-1);assert.equal(axis(1,0,15),1);assert(axis(.6,0,15)>.4);});
+test('one and two joystick layouts, switch mapping and smoothing',()=>{const pad={axes:[.8,-.7,.4,.3],buttons:[{pressed:true},{pressed:false,value:.8}]};let r=reading(pad,{...PAD_DEFAULTS,padSmoothing:0},{},.016);assert(r.lx>.6&&r.ly<-.5);assert(down(pad,0)&&down(pad,1)&&!down(pad,2));r=reading(pad,{...PAD_DEFAULTS,lookX:2,lookY:3,padSmoothing:100},{},.016);assert(r.lx>0&&r.lx<.1&&r.ly>0);});
