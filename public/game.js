@@ -134,9 +134,14 @@ function buildWeapon(i){
 buildWeapon(1);weaponRoot.visible=false;
 
 const socket=io({transports:['websocket','polling']});let myId=null,joined=false,practice=false,state=null,lobbyData={players:[],settings:{speed:.6,health:200,goal:10,radar:'always',difficulty:'gentle'},botCount:0,max:8},active=false,paused=true,phase='lobby',lastSpawn=0,selectedName=localStorage.getItem('island-name')||'Brad',myPos={x:0,z:0},yaw=0,pitch=0,weapon=1,forward=false,firing=false,mouseDX=0,mouseDY=0,edgeX=0,edgeY=0,lastStateAt=0,gameVisible=false,noticeUntil=0,hitUntil=0,damageUntil=0,wasCharging=false,openedSettings=false,winShown=false,helpShown=false;
+const SESSION_KEY='island-recovery-v1';
+let recoveryToken=null,recovering=false,requestVersion=0,retryTimer;
+try{recoveryToken=localStorage.getItem(SESSION_KEY);}catch{}
+function storeToken(token){recoveryToken=token;try{if(token)localStorage.setItem(SESSION_KEY,token);else localStorage.removeItem(SESSION_KEY);}catch{}}
+function newToken(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');}
 let saved={};try{saved=JSON.parse(localStorage.getItem('island-config')||'{}')||{};}catch{}
 const config={sensitivity:40,assist:.18,look:'lock',walk:'hold',autofire:false,smooth:true,graphics:'high',sound:true,...PAD_DEFAULTS,...saved};
-let activeLook=config.look,held=new Set(),walkAmount=0,strafeAmount=0,padToggle=false,filtered={},lastButtons={},lastPadId=null,padListSignature='',lastPadCheck=0,deviceProfiles=saved.deviceProfiles||{};
+let activeLook=config.look,held=new Set(),walkAmount=0,strafeAmount=0,padToggle=false,filtered={},lastButtons={},lastPadId=null,lastKnownPad=null,padListSignature='',lastPadCheck=0,deviceProfiles=saved.deviceProfiles||{};
 const controlsPanel=$('personalSettings'),setupArea=$('setupArea'),originalParent=setupArea.parentElement;
 function persist(){config.deviceProfiles=deviceProfiles;localStorage.setItem('island-config',JSON.stringify(config));}
 function clearInput(){forward=firing=false;walkAmount=strafeAmount=0;padToggle=false;held.clear();filtered={};mouseDX=mouseDY=edgeX=edgeY=0;}
@@ -165,12 +170,12 @@ for(const key of keys){const element=$(key);element.addEventListener('input',()=
  if(key==='device'){
   deviceProfiles[config.device]=Object.fromEntries(padKeys.map(k=>[k,config[k]]));
   const device=element.value;Object.assign(config,PAD_DEFAULTS,{device},device==='gamepad'?{lookX:2,lookY:3,autofire:false,assist:.18}:device==='adaptive'?{autofire:true,assist:.32}: {autofire:false,assist:.18},deviceProfiles[device]||{});config.device=device;
-  clearInput();lastButtons={};lastPadId=null;controlsPanel.classList.remove('hidden');$('settingsToggle').textContent='Hide';syncFields();
- }else{config[key]=element.type==='checkbox'?element.checked:numeric.includes(key)?Number(element.value):element.value;if(key==='padSelect'||key==='lookX'||key==='lookY'||key==='moveX'||key==='moveY'){filtered={};if(key==='padSelect'){config.padCenter=[];lastPadId=null;lastButtons={};}}if(key==='graphics')applyGraphics();updateSetup();}
+  clearInput();lastButtons={};lastPadId=null;lastKnownPad=null;controlsPanel.classList.remove('hidden');$('settingsToggle').textContent='Hide';syncFields();
+ }else{config[key]=element.type==='checkbox'?element.checked:numeric.includes(key)?Number(element.value):element.value;if(key==='padSelect'||key==='lookX'||key==='lookY'||key==='moveX'||key==='moveY'){filtered={};if(key==='padSelect'){config.padCenter=[];lastPadId=null;lastKnownPad=null;lastButtons={};}}if(key==='graphics')applyGraphics();updateSetup();}
  persist();
  });}
 function pads(){try{return Array.from(navigator.getGamepads?.()||[]).filter(p=>p&&p.connected!==false);}catch{return [];}}
-function chosenPad(){const list=pads();return config.padSelect<0?list[0]:list.find(p=>p.index===config.padSelect);}
+function chosenPad(){const list=pads();if(config.padSelect<0)return list[0];const exact=list.find(p=>p.index===config.padSelect&&(!lastKnownPad||p.id===lastKnownPad));if(exact)return exact;const matches=list.filter(p=>p.id===lastKnownPad);if(matches.length===1){config.padSelect=matches[0].index;persist();return matches[0];}return lastKnownPad?undefined:list.find(p=>p.index===config.padSelect);}
 $('centerPad').onclick=()=>{const p=chosenPad();if(!p){$('padButtonStatus').textContent='Connect a controller first.';return;}config.padCenter=Array.from(p.axes);filtered={};persist();$('padButtonStatus').textContent='Resting center saved. Move the joystick to test.';};
 function updatePadStatus(p,list){
  const sig=list.map(p=>p.index+':'+p.id).join('|');
@@ -181,13 +186,13 @@ function updatePadStatus(p,list){
 function controllerFrame(dt,now){
  if(!isPadDevice(config.device))return;
  const p=chosenPad();if(now-lastPadCheck>300){lastPadCheck=now;updatePadStatus(p,pads());}
- if(!p){if(active&&lastPadId!==null){clearInput();pauseMenu();flash('Controller disconnected',2500);}lastPadId=null;lastButtons={};return;}
- const newPad=p.id+':'+p.index!==lastPadId;lastPadId=p.id+':'+p.index;
+ if(!p){if(active){quickPause('Controller disconnected','Reconnect your controller, then resume.');}lastPadId=null;lastButtons={};return;}
+ const newPad=p.id+':'+p.index!==lastPadId;lastPadId=p.id+':'+p.index;lastKnownPad=p.id;
  filtered=reading(p,config,filtered,dt);
  for(const [id,x,y] of [['rawStick',filtered.rawX,filtered.rawY],['filteredStick',filtered.lx,filtered.ly]]){$(id).style.transform='translate(calc(-50% + '+x*22+'px),calc(-50% + '+y*22+'px))';}
  const current={fire:down(p,config.fireBtn),walk:down(p,config.walkBtn),weapon:down(p,config.weaponBtn),menu:down(p,config.menuBtn)};
  const pressed=k=>!newPad&&current[k]&&!lastButtons[k];const menu=pressed('menu'),cycle=pressed('weapon'),walkPress=pressed('walk');lastButtons=current;
- if(menu&&gameVisible&&phase==='playing'){if(active)pauseMenu();else if($('resume')||$('enterGame'))resume();return;}
+ if(menu&&!recovering&&socket.connected&&gameVisible&&phase==='playing'){if(active)pauseMenu();else if($('resume')||$('enterGame'))resume();return;}
  if(!active||phase!=='playing'||(state?.players.find(p=>p.id===myId)?.hp||0)<=0){walkAmount=strafeAmount=0;firing=false;return;}
  const adaptive=config.device==='adaptive';
  yaw+=filtered.lx*dt*(.6+config.sensitivity*.033);pitch=clamp(pitch-filtered.ly*(config.invertY?-1:1)*dt*(.4+config.sensitivity*.018),-1.05,1.05);
@@ -201,26 +206,63 @@ function showSound(){ $('sound').textContent='Sound: '+(config.sound?'on':'off')
 showSound();$('sound').onclick=()=>{config.sound=!config.sound;persist();showSound();unlockAudio();};
 let ctx, clips={};async function unlockAudio(){try{if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();for(const name of ['fire','hit','explosion','charge','tag','victory'])fetch('/audio/'+name+'.mp3').then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(b=>ctx.decodeAudioData(b)).then(b=>clips[name]=b).catch(()=>{});}if(ctx.state==='suspended')await ctx.resume();}catch{}}
 function sound(name,position=null,volume=.65){if(!config.sound||!ctx||!clips[name])return;try{let source=ctx.createBufferSource(),gain=ctx.createGain();source.buffer=clips[name];let v=volume;if(position){const d=dist(position,myPos);v*=clamp(1-d/45,.06,1);}gain.gain.value=v;source.connect(gain);if(position&&ctx.createStereoPanner){let pan=ctx.createStereoPanner();pan.pan.value=clamp(((position.x-myPos.x)*Math.cos(yaw)+(position.z-myPos.z)*Math.sin(yaw))/18,-1,1);gain.connect(pan).connect(ctx.destination);}else gain.connect(ctx.destination);source.start();}catch{}}
-function namesUI(){ $('names').replaceChildren();for(const name of NAMES){const p=lobbyData.players.find(p=>p.name===name),b=el('button','name');b.style.setProperty('--c',col(name));b.classList.toggle('selected',selectedName===name);b.disabled=!!p||lobbyData.phase==='playing'||!socket.connected;b.innerHTML='<span>'+name[0]+'</span>'+name+'<small>'+(p?'IN LOBBY':'JOIN')+'</small>';b.onclick=()=>join(name,false,false);$('names').append(b);} $('guestForm').querySelector('button').disabled=!socket.connected||lobbyData.phase==='playing';}
+function namesUI(){ $('names').replaceChildren();for(const name of NAMES){const p=lobbyData.players.find(p=>p.name===name),b=el('button','name');b.style.setProperty('--c',col(name));b.classList.toggle('selected',selectedName===name);b.disabled=!!p||lobbyData.phase==='playing'||!socket.connected||recovering;b.innerHTML='<span>'+name[0]+'</span>'+name+'<small>'+(p?(p.connected===false?'RECONNECTING':'IN LOBBY'):'JOIN')+'</small>';b.onclick=()=>join(name,false,false);$('names').append(b);} $('guestForm').querySelector('button').disabled=!socket.connected||recovering||lobbyData.phase==='playing';$('practice').disabled=!socket.connected||recovering;}
 const matchKeys=['speed','health','goal','radar','botCount','difficulty'];
 function lobbyUI(){
  if(!joined||practice)return;const host=lobbyData.host===myId,settings=lobbyData.settings;
  $('ownerLabel').textContent=host?'· You choose':'· Host chooses';
  const humans=lobbyData.players.filter(p=>!p.bot);
- for(const k of matchKeys){const raw=k==='botCount'?lobbyData.botCount:settings[k],v=String(raw);const options=[...$(k).options];$(k).value=options.find(o=>o.value===v||Number(o.value)===Number(v))?.value||v;$(k).disabled=!host;if(k==='botCount')for(const o of options)o.disabled=Number(o.value)>lobbyData.max-humans.length;}
- $('roster').replaceChildren();for(const p of lobbyData.players){const row=el('div','roster-row'),icon=el('span'),name=el('b'),status=el('small');icon.style.background=col(p.name);icon.textContent=p.bot?'AI':p.name[0];name.textContent=p.name+(p.id===myId?' (you)':'')+(p.id===lobbyData.host?' · Host':'');status.textContent=p.bot?'COMPUTER':p.ready?'✓ READY':'JOINED';row.append(icon,name,status);$('roster').append(row);}
- const mine=humans.find(p=>p.id===myId);$('ready').textContent=mine?.ready?'✓ Ready (undo)':'Ready to play';$('start').disabled=!host||lobbyData.players.length<2||!humans.every(p=>p.ready);
- $('lobbyHint').textContent=!host?'The host will start once all humans are ready.':lobbyData.players.length<2?'Add a computer or invite another person to join.':humans.every(p=>p.ready)?'Everyone is ready. Start the match!':'All human players must mark Ready. Computers are ready automatically.';
+ for(const k of matchKeys){const raw=k==='botCount'?lobbyData.botCount:settings[k],v=String(raw);const options=[...$(k).options];$(k).value=options.find(o=>o.value===v||Number(o.value)===Number(v))?.value||v;$(k).disabled=!host||recovering||!socket.connected;if(k==='botCount')for(const o of options)o.disabled=Number(o.value)>lobbyData.max-humans.length;}
+ $('roster').replaceChildren();for(const p of lobbyData.players){const row=el('div','roster-row'),icon=el('span'),name=el('b'),status=el('small');icon.style.background=col(p.name);icon.textContent=p.bot?'AI':p.name[0];name.textContent=p.name+(p.id===myId?' (you)':'')+(p.id===lobbyData.host?' · Host':'');status.textContent=p.bot?'COMPUTER':p.connected===false?'RECONNECTING':p.ready?'✓ READY':'JOINED';row.append(icon,name,status);$('roster').append(row);}
+ const mine=humans.find(p=>p.id===myId);$('ready').disabled=recovering||!socket.connected;$('ready').textContent=mine?.ready?'✓ Ready (undo)':'Ready to play';$('start').disabled=!socket.connected||recovering||!host||lobbyData.players.length<2||!humans.every(p=>p.ready&&p.connected!==false);
+ $('lobbyHint').textContent=!host?'The host will start once all humans are ready.':lobbyData.players.length<2?'Add a computer or invite another person to join.':humans.some(p=>p.connected===false)?'Waiting for a player to reconnect.':humans.every(p=>p.ready)?'Everyone is ready. Start the match!':'All human players must mark Ready. Computers are ready automatically.';
 }
-function join(name,isPractice,guest=false){if(!socket.connected){$('joinError').textContent='Still connecting to the server…';return;}unlockAudio();$('joinError').textContent='';
- socket.emit('join',{name,guest,practice:isPractice,settings:{speed:Number($('speed').value),health:Number($('health').value),goal:Number($('goal').value),radar:$('radar').value}},r=>{if(!r.ok){$('joinError').textContent=r.error;return;}myId=r.id;selectedName=r.state.players.find(p=>p.id===myId)?.name||name;localStorage.setItem('island-name',selectedName);joined=true;practice=isPractice;phase='lobby';state=r.state;lastSpawn=0;winShown=false;$('choose').classList.add('hidden');$('lobby').classList.toggle('hidden',isPractice);handleState(r.state);lobbyUI();if(!isPractice){controlsPanel.classList.add('hidden');$('settingsToggle').textContent='Customize';$('lobby').scrollIntoView({block:'nearest'});}});
+function acceptSession(r,restored=false){
+ clearTimeout(retryTimer);recovering=false;lastStateAt=performance.now();storeToken(r.token);myId=r.id;
+ selectedName=r.state.players.find(p=>p.id===myId)?.name||selectedName;localStorage.setItem('island-name',selectedName);
+ joined=true;practice=r.state.targets.length>0;phase='lobby';state=r.state;lastSpawn=0;winShown=false;active=false;paused=true;clearInput();
+ $('joinError').textContent='';$('connection').textContent='● Online';$('choose').classList.add('hidden');$('lobby').classList.toggle('hidden',practice);
+ if(r.state.phase==='lobby')returnLobby();else{handleState(r.state);if(restored&&phase==='playing')quickPause('Ready to resume','Your game has been restored. The match continued while you were away.');}
+ namesUI();lobbyUI();
+ if(!practice&&phase==='lobby'){controlsPanel.classList.add('hidden');$('settingsToggle').textContent='Customize';$('lobby').scrollIntoView({block:'nearest'});}
+}
+function showRecovery(){
+ recovering=true;active=false;paused=true;clearInput();document.exitPointerLock?.();
+ $('connection').textContent='Reconnecting…';$('joinError').textContent='Restoring your previous session…';namesUI();lobbyUI();
+ if(gameVisible){showOverlay('<h1>Reconnecting…</h1><p>Your place in the game is reserved for a short time. The match continues for other players.</p><button class="ghost" id="modalLeave">Return to menu</button>');$('modalLeave').onclick=leave;}
+}
+function recover(){
+ if(!recoveryToken||!socket.connected)return;showRecovery();
+ const version=++requestVersion,token=recoveryToken;
+ socket.timeout(5000).emit('resume',{token},(err,r)=>{
+  if(version!==requestVersion||token!==recoveryToken)return;
+  if(err){if(socket.connected)retryTimer=setTimeout(recover,1200);return;}
+  if(!r.ok){storeToken(null);resetLocal();$('joinError').textContent=r.error;return;}
+  acceptSession(r,true);
+ });
+}
+function join(name,isPractice,guest=false){
+ if(!socket.connected||recovering){$('joinError').textContent='Still connecting to the server…';return;}
+ unlockAudio();$('joinError').textContent='';const token=newToken();storeToken(token);recovering=true;namesUI();
+ const version=++requestVersion;
+ socket.timeout(5000).emit('join',{name,guest,practice:isPractice,token,settings:{speed:Number($('speed').value),health:Number($('health').value),goal:Number($('goal').value),radar:$('radar').value}},(err,r)=>{
+  if(version!==requestVersion||token!==recoveryToken)return;
+  if(err){recover();return;}
+  if(!r.ok){storeToken(null);recovering=false;namesUI();$('joinError').textContent=r.error;return;}
+  acceptSession(r);
+ });
 }
 $('guestForm').onsubmit=e=>{e.preventDefault();join($('guest').value,false,true);};
 $('practice').onclick=()=>{const name=selectedName||'Brad';join(name,true,!NAMES.includes(name));};
-function leave(){socket.emit('leave');joined=false;myId=null;state=null;practice=false;phase='lobby';active=false;paused=true;gameVisible=false;clearInput();document.exitPointerLock?.();hideOverlay();document.body.classList.remove('in-game');$('hud').classList.add('hidden');$('menu').classList.remove('hidden');$('landmark').classList.remove('hidden');$('choose').classList.remove('hidden');$('lobby').classList.add('hidden');weaponRoot.visible=false;for(const id of actors.keys())removeActor(id);for(const m of bulletMeshes.values())scene.remove(m);bulletMeshes.clear();namesUI();}
-$('leave').onclick=leave;$('ready').onclick=()=>socket.emit('ready');$('start').onclick=()=>socket.emit('start',r=>{if(!r.ok){$('lobbyHint').textContent=r.error;}});
-for(const k of matchKeys)$(k).onchange=()=>socket.emit('settings',{speed:Number($('speed').value),health:Number($('health').value),goal:Number($('goal').value),radar:$('radar').value,botCount:Number($('botCount').value),difficulty:$('difficulty').value});
-socket.on('connect',()=>{$('connection').textContent='● Online';namesUI();});socket.on('disconnect',()=>{$('connection').textContent='Reconnecting…';if(joined){leave();$('joinError').textContent='Connection lost. Please select your name again when online.';}namesUI();});
+function resetLocal(){
+ requestVersion++;clearTimeout(retryTimer);recovering=false;joined=false;myId=null;state=null;practice=false;phase='lobby';active=false;paused=true;gameVisible=false;clearInput();document.exitPointerLock?.();hideOverlay();document.body.classList.remove('in-game');$('hud').classList.add('hidden');$('menu').classList.remove('hidden');$('landmark').classList.remove('hidden');$('choose').classList.remove('hidden');$('lobby').classList.add('hidden');weaponRoot.visible=false;for(const id of actors.keys())removeActor(id);for(const m of bulletMeshes.values())scene.remove(m);bulletMeshes.clear();$('connection').textContent=socket.connected?'● Online':'Connecting…';$('joinError').textContent='';namesUI();
+}
+function leave(){const token=recoveryToken;storeToken(null);socket.emit('leave',{token});resetLocal();}
+$('leave').onclick=leave;$('ready').onclick=()=>{if(socket.connected&&!recovering)socket.emit('ready');};$('start').onclick=()=>{if(socket.connected&&!recovering)socket.emit('start',r=>{if(!r.ok){$('lobbyHint').textContent=r.error;}});};
+for(const k of matchKeys)$(k).onchange=()=>{if(socket.connected&&!recovering)socket.emit('settings',{speed:Number($('speed').value),health:Number($('health').value),goal:Number($('goal').value),radar:$('radar').value,botCount:Number($('botCount').value),difficulty:$('difficulty').value});};
+socket.on('connect',()=>{if(recoveryToken)recover();else{$('connection').textContent='● Online';namesUI();}});
+socket.on('disconnect',()=>{requestVersion++;clearTimeout(retryTimer);if(recoveryToken)showRecovery();else{$('connection').textContent='Reconnecting…';namesUI();}});
+socket.on('sessionReplaced',()=>{recoveryToken=null;resetLocal();$('joinError').textContent='Your game has been resumed in another tab. Continue there.';});
 socket.on('lobby',d=>{lobbyData=d;namesUI();lobbyUI();});
 function hideOverlay(){if(setupArea.parentElement!==originalParent){originalParent.append(setupArea);controlsPanel.classList.toggle('hidden',!openedSettings);} $('overlay').classList.add('hidden');}
 function showOverlay(html){hideOverlay();$('modal').innerHTML=html;$('overlay').classList.remove('hidden');}
@@ -228,23 +270,35 @@ function startScreen(){paused=true;active=false;clearInput();document.body.class
  showOverlay('<div class="eyebrow">ISLAND SHOWDOWN</div><h1 style="color:'+col(selectedName)+'">'+(practice?'Practice time, ': 'You’re up, ')+selectedName+'!</h1><p>'+(practice?'Explore the island and try stationary yellow targets. They do not shoot back.':'First to '+state.settings.goal+' tags wins. Find your opponents on the radar and refill your energy at stations.')+'</p><div class="control-quick">'+guideHTML()+'</div><button class="primary" id="enterGame">Enter island</button><button class="secondary" id="preControls">Adjust controls</button><button class="ghost" id="modalLeave">Return to menu</button>');
  $('enterGame').onclick=resume;$('preControls').onclick=pauseMenu;$('modalLeave').onclick=leave;
 }
-function resume(){if(isPadDevice(config.device)&&!chosenPad()){let note=$('controllerConnectHint');if(!note){note=el('p','muted');note.id='controllerConnectHint';$('modal').prepend(note);}note.textContent='Connect your controller and press a button, or choose mouse or keyboard in Adjust controls.';return;}unlockAudio();hideOverlay();paused=false;active=true;clearInput();activeLook=isPadDevice(config.device)?'pad':config.look;if(activeLook==='lock'){try{let result=renderer.domElement.requestPointerLock?.();if(!renderer.domElement.requestPointerLock){activeLook='edge';flash('Edge steer enabled',2200);}else if(result?.catch)result.catch(()=>{activeLook='edge';flash('Edge steer enabled',2200);});}catch{activeLook='edge';flash('Edge steer enabled',2200);}setTimeout(()=>{if(active&&!document.pointerLockElement&&activeLook==='lock'){activeLook='edge';flash('Edge steer enabled · move mouse toward screen edges',3000);}},700);}}
-function pauseMenu(){if(!gameVisible||phase!=='playing')return;paused=true;active=false;clearInput();sendInput();document.exitPointerLock?.();openedSettings=!controlsPanel.classList.contains('hidden');showOverlay('<h1>Control settings</h1><p>Adjust your own controls. The match continues for the other players.</p><div id="settingHolder"></div>'+(practice?'<label style="margin-top:12px">Practice speed<select id="practiceSpeed"><option value=".4">40% · Relaxed</option><option value=".6">60% · Comfortable</option><option value=".8">80% · Brisk</option><option value="1">100% · Full speed</option></select></label>':'')+'<button class="primary" id="resume">Resume play</button><button class="secondary" id="toggleSound">Sound: '+(config.sound?'on':'off')+'</button><button class="ghost" id="modalLeave">Leave match</button>');$('settingHolder').append(setupArea);controlsPanel.classList.remove('hidden');if(practice){const speed=$('practiceSpeed');speed.value=String(state.settings.speed).replace(/^0\./,'.');speed.onchange=()=>socket.emit('practiceSettings',{speed:Number(speed.value)});}$('resume').onclick=resume;$('modalLeave').onclick=leave;$('toggleSound').onclick=()=>{config.sound=!config.sound;persist();showSound();$('toggleSound').textContent='Sound: '+(config.sound?'on':'off');};}
+function resume(){if(recovering||!socket.connected||phase!=='playing'||document.hidden)return;if(isPadDevice(config.device)&&!chosenPad()){let note=$('controllerConnectHint');if(!note){note=el('p','muted');note.id='controllerConnectHint';$('modal').prepend(note);}note.textContent='Connect your controller and press a button, or choose mouse or keyboard in Adjust controls.';return;}unlockAudio();hideOverlay();paused=false;active=true;clearInput();activeLook=isPadDevice(config.device)?'pad':config.look;if(activeLook==='lock'){try{let result=renderer.domElement.requestPointerLock?.();if(!renderer.domElement.requestPointerLock){activeLook='edge';flash('Edge steer enabled',2200);}else if(result?.catch)result.catch(()=>{activeLook='edge';flash('Edge steer enabled',2200);});}catch{activeLook='edge';flash('Edge steer enabled',2200);}setTimeout(()=>{if(active&&!document.pointerLockElement&&activeLook==='lock'){activeLook='edge';flash('Edge steer enabled · move mouse toward screen edges',3000);}},700);}}
+function quickPause(title='Game paused',message='Your controls are paused. Other players can continue playing.'){
+ if(!gameVisible||phase!=='playing'||recovering)return;
+ paused=true;active=false;clearInput();sendInput();document.exitPointerLock?.();
+ showOverlay('<h1>'+title+'</h1><p>'+message+'</p><button class="primary" id="resume">Resume game</button><button class="secondary" id="preControls">Adjust controls</button><button class="ghost" id="modalLeave">Leave match</button>');
+ $('resume').onclick=resume;$('preControls').onclick=pauseMenu;$('modalLeave').onclick=leave;
+}
+function pauseMenu(){if(!gameVisible||phase!=='playing'||recovering)return;paused=true;active=false;clearInput();sendInput();document.exitPointerLock?.();openedSettings=!controlsPanel.classList.contains('hidden');showOverlay('<h1>Control settings</h1><p>Adjust your own controls. The match continues for the other players.</p><div id="settingHolder"></div>'+(practice?'<label style="margin-top:12px">Practice speed<select id="practiceSpeed"><option value=".4">40% · Relaxed</option><option value=".6">60% · Comfortable</option><option value=".8">80% · Brisk</option><option value="1">100% · Full speed</option></select></label>':'')+'<button class="primary" id="resume">Resume play</button><button class="secondary" id="toggleSound">Sound: '+(config.sound?'on':'off')+'</button><button class="ghost" id="modalLeave">Leave match</button>');$('settingHolder').append(setupArea);controlsPanel.classList.remove('hidden');if(practice){const speed=$('practiceSpeed');speed.value=String(state.settings.speed).replace(/^0\./,'.');speed.onchange=()=>socket.emit('practiceSettings',{speed:Number(speed.value)});}$('resume').onclick=resume;$('modalLeave').onclick=leave;$('toggleSound').onclick=()=>{config.sound=!config.sound;persist();showSound();$('toggleSound').textContent='Sound: '+(config.sound?'on':'off');};}
 $('pauseButton').onclick=pauseMenu;
-document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&active&&activeLook==='lock'&&phase==='playing')pauseMenu();});
+document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&active&&activeLook==='lock'&&phase==='playing')quickPause();});
 document.addEventListener('pointerlockerror',()=>{if(active){activeLook='edge';flash('Pointer lock unavailable. Edge steer enabled.',3000);}});
 document.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('mousemove',e=>{if(!active||isPadDevice(config.device))return;if(activeLook==='lock'&&document.pointerLockElement){mouseDX+=e.movementX;mouseDY+=e.movementY;}else if(activeLook==='edge'){edgeX=clamp((e.clientX-innerWidth/2)/(innerWidth/2),-1,1);edgeY=clamp((e.clientY-innerHeight/2)/(innerHeight/2),-1,1);}});
 renderer.domElement.addEventListener('mousedown',e=>{if(!active||isPadDevice(config.device))return;e.preventDefault();unlockAudio();if(e.button===0)firing=true;else if(e.button===2)forward=config.walk==='toggle'?!forward:true;else if(e.button===1)pauseMenu();});
 document.addEventListener('mouseup',e=>{if(isPadDevice(config.device))return;if(e.button===0)firing=false;if(e.button===2&&config.walk==='hold')forward=false;});
-window.addEventListener('blur',()=>{if(active)pauseMenu();});document.addEventListener('keydown',e=>{
+window.addEventListener('blur',()=>{if(active)quickPause();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)quickPause();else if(!document.hidden&&recoveryToken&&!socket.connected)socket.connect();});
+window.addEventListener('pagehide',()=>{if(active)quickPause();});
+window.addEventListener('pageshow',()=>{if(recoveryToken&&!socket.connected)socket.connect();});
+window.addEventListener('online',()=>{if(recoveryToken&&!socket.connected)socket.connect();});
+document.addEventListener('keydown',e=>{
  if(e.key==='Tab'&&active&&phase==='playing'){e.preventDefault();if(e.repeat)return;weapon=(weapon+1)%WEAPONS.length;buildWeapon(weapon);sendInput();return;}
  if(e.key==='Escape'&&active&&activeLook!=='lock')pauseMenu();
  if(active&&config.device==='keyboard'&&['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())){e.preventDefault();held.add(e.key.toLowerCase());}
 });
 document.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
-function sendInput(){if(!joined||!socket.connected||phase!=='playing')return;socket.volatile.emit('input',{yaw,pitch,weapon,move:active&&forward,moveForward:active?walkAmount:0,moveStrafe:active?strafeAmount:0,fire:active&&(firing||held.has(' ')),autoFire:active&&config.autofire,assist:config.assist});}
+function sendInput(){if(!joined||recovering||!socket.connected||phase!=='playing')return;socket.volatile.emit('input',{yaw,pitch,weapon,move:active&&forward,moveForward:active?walkAmount:0,moveStrafe:active?strafeAmount:0,fire:active&&(firing||held.has(' ')),autoFire:active&&config.autofire,assist:config.assist});}
 setInterval(sendInput,33);
+setInterval(()=>{if(joined&&!recovering&&socket.connected&&lastStateAt&&performance.now()-lastStateAt>5000){recover();}},2000);
 function flash(txt,ms=2000){$('notice').textContent=txt;noticeUntil=performance.now()+ms;}
 function feed(txt){const d=el('div');d.textContent=txt;$('feed').prepend(d);while($('feed').children.length>4)$('feed').lastChild.remove();setTimeout(()=>d.remove(),4800);}
 function burst(x,y,z,c,large=false){const m=mesh(new T.SphereGeometry(large?1:.22,10,8),new T.MeshBasicMaterial({color:c,transparent:true,opacity:.85}),x,y,z,scene,false);effects.push({m,born:performance.now(),life:large?500:210,large});}
@@ -257,7 +311,7 @@ function updateHud(s,me){$('scoreboard').innerHTML='<div class="score-title">'+(
  if(me.respawn>0)$('status').textContent='Tagged! Respawning in '+Math.ceil(me.respawn)+'…';else if(me.charging)$('status').textContent=me.charging==='ammo'?'⚡ Replenishing ammunition':'✚ Restoring energy';else if(me.shield>0)$('status').textContent='Spawn shield active';else if(activeLook==='edge'&&!helpShown)$('status').textContent='Move mouse toward edges to look around · Middle click for menu';else $('status').textContent='';
  if(me.charging&&!wasCharging)sound('charge',null,.42);wasCharging=!!me.charging;
 }
-function handleState(s){if(!joined)return;state=s;lastStateAt=performance.now();const me=s.players.find(p=>p.id===myId);if(!me)return;
+function handleState(s){if(!joined||recovering)return;state=s;lastStateAt=performance.now();const me=s.players.find(p=>p.id===myId);if(!me)return;
  if(s.phase!==phase){const prev=phase;phase=s.phase;if(phase==='playing'){lastSpawn=0;winShown=false;startScreen();}else if(phase==='ended')endScreen(s);else if(prev!=='lobby')returnLobby();}
  if(phase==='lobby')return;
  if(me.spawnId!==lastSpawn){lastSpawn=me.spawnId;myPos={x:me.x,z:me.z};yaw=me.yaw;pitch=me.pitch;weapon=me.weapon;clearInput();buildWeapon(weapon);}else if(dist(myPos,me)>2.2){myPos={x:me.x,z:me.z};}else{myPos.x+=(me.x-myPos.x)*.20;myPos.z+=(me.z-myPos.z)*.20;}

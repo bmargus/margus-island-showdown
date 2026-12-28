@@ -14,13 +14,13 @@ export class Arena {
  Object.assign(p,best,{yaw:Math.atan2(-best.x,best.z),pitch:0,hp:this.settings.health,ammo:ammos(),shield:3,respawn:0,cooldown:0,fire:false,move:false,moveForward:0,moveStrafe:0,autoFire:false,brain:null,charging:null});p.spawnId=(p.spawnId||0)+1;
  }
  get humans(){return [...this.players.values()].filter(p=>!p.bot);}
- get host(){return this.humans[0]?.id||null;}
+ get host(){return this.humans.find(p=>p.connected!==false)?.id||null;}
  get botCount(){return this.players.size-this.humans.length;}
  setBots(n){if(this.practice||this.phase!=='lobby'||!Number.isInteger(n))return; n=clamp(n,0,Math.min(7,MAX_PLAYERS-this.humans.length));for(let i=7;i>n;i--)this.players.delete('bot-'+i);for(let i=1;i<=n;i++)if(!this.players.has('bot-'+i))this.add('bot-'+i,'Computer '+i,true);}
  remove(id){this.players.delete(id);this.bullets=this.bullets.filter(b=>b.owner!==id);if(!this.humans.length){this.players.clear();this.settings={...DEFAULT};this.reset();}else if(!this.practice&&this.phase==='playing'&&this.players.size<2){this.reset();this.events.push({type:'notice',text:'A player left. Return to the lobby.'});}}
  reset(){this.phase=this.practice?'playing':'lobby';this.elapsed=0;this.winner=null;this.bullets=[];for(const p of this.players.values()){Object.assign(p,{ready:p.bot,score:0,deaths:0,shots:0,hits:0,damage:0});this.spawn(p);}}
  configure(s){if(this.phase==='playing'&&!this.practice)return;this.settings={speed:[.4,.6,.8,1].includes(s.speed)?s.speed:this.settings.speed,health:[100,200,300].includes(s.health)?s.health:this.settings.health,goal:[5,10,15].includes(s.goal)?s.goal:this.settings.goal,radar:['always','periodic','off'].includes(s.radar)?s.radar:this.settings.radar,difficulty:['gentle','standard','challenging'].includes(s.difficulty)?s.difficulty:this.settings.difficulty};}
- start(){if(this.phase!=='lobby'||!this.humans.length||this.players.size<2||!this.humans.every(p=>p.ready))return false;this.reset();this.phase='playing';this.events.push({type:'notice',text:'Island Showdown! First to '+this.settings.goal+' wins.'});return true;}
+ start(){if(this.phase!=='lobby'||!this.humans.length||this.players.size<2||!this.humans.every(p=>p.ready&&p.connected!==false))return false;this.reset();this.phase='playing';this.events.push({type:'notice',text:'Island Showdown! First to '+this.settings.goal+' wins.'});return true;}
  input(p,s){ if(!p||!s)return;
  if(Number.isFinite(s.yaw))p.yaw=((s.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
  if(Number.isFinite(s.pitch))p.pitch=clamp(s.pitch,-1.05,1.05);
